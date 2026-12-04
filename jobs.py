@@ -22,6 +22,15 @@ HISTORY = HERE / "seen.json"
 PRIORITY_SEEN = HERE / "priority.json"
 REPORT = HERE / "index.html"
 KEEP_DAYS = 21
+# LinkedIn throttles GitHub's servers unpredictably. Stay inside these budgets (minutes from start) so a slow day
+# still publishes; postings not read in time are read on the next run.
+SEARCH_BUDGET_MIN = 45
+READ_BUDGET_MIN = 75
+START = time.monotonic()
+
+
+def minutes():
+    return (time.monotonic() - START) / 60
 TZ = ZoneInfo("America/Los_Angeles")  # her time zone, not the server's
 DETAIL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/"  # how long a job stays in the report after first being seen
 
@@ -43,6 +52,8 @@ def fetch(url, tries=4):
             if i == tries - 1:
                 print(f"  ! giving up on {url}: {e}", file=sys.stderr)
                 return ""
+            if "429" in str(e):
+                print(f"  (rate limited, waiting {30 * (i + 1)}s)")
             time.sleep((30 if "429" in str(e) else 5) * (i + 1))
 
 
@@ -205,24 +216,27 @@ def workday(co, wanted):
 
 def priority_jobs(cfg, today):
     """Brand/comms roles at companies where she has contacts, read from their own job sites."""
-    seen = json.loads(PRIORITY_SEEN.read_text()) if PRIORITY_SEEN.exists() else {}
-    wanted = lambda title: has(cfg.get("priority_title_any", []), title) > 0
+    saved = json.loads(PRIORITY_SEEN.read_text()) if PRIORITY_SEEN.exists() else {}
+    if "seen" not in saved:  # older format was just {id: first_seen}
+        saved = {"seen": saved, "jobs": []}
+    wanted = lambda title: has(cfg.get("priority_title_any", []), title) > 0 and not has(["engineer", "developer"], title)
     out = []
     for co in cfg.get("priority_companies", []):
         print(f"Checking {co['name']} careers site")
         try:
             found = list({"ashby": ashby, "workday": workday}[co["ats"]](co, wanted))
-        except Exception as e:  # one site being down shouldn't break the whole digest
-            print(f"  ! couldn't read {co['name']}: {e}", file=sys.stderr)
+        except Exception as e:  # site down or throttled: keep showing what we knew yesterday
+            print(f"  ! couldn't read {co['name']}, keeping last known roles: {e}", file=sys.stderr)
+            out += [j for j in saved["jobs"] if j["company"] == co["name"]]
             continue
         for j in found:
             d = {"industry": "", "desc": j.pop("desc")}
             j["company"] = co["name"]
-            j.update(logo="", priority=True, first_seen=seen.get(j["id"], today),
+            j.update(logo="", priority=True, first_seen=saved["seen"].get(j["id"], today),
                      roles=[r for r, words in cfg["roles"].items() if has(words, j["title"])],
                      interests=interests(d, j, cfg), detail={"salary": j.pop("salary")})
             out.append(j)
-    PRIORITY_SEEN.write_text(json.dumps({j["id"]: j["first_seen"] for j in out}, indent=1))
+    PRIORITY_SEEN.write_text(json.dumps({"seen": {j["id"]: j["first_seen"] for j in out}, "jobs": out}, indent=1))
     return out
 
 
@@ -235,6 +249,9 @@ def main():
     for loc in cfg["locations"]:
         for s in cfg["searches"]:
             if "only_labels" in loc and s.get("label") not in loc["only_labels"]:
+                continue
+            if minutes() > SEARCH_BUDGET_MIN:
+                print(f"Out of search time, skipping: {s['keywords']} ({loc['name']})")
                 continue
             print(f"Searching: {s['keywords']} ({loc['name']})")
             for j in search(s, loc, cfg):
@@ -257,16 +274,23 @@ def main():
         j["detail"] = old.get("detail")
         history[jid] = j
 
-    todo = [j for j in found.values() if not j["detail"]]
+    # Unread postings, including any left over from earlier runs; her main cities and LinkedIn's top results first.
+    todo = [j for j in history.values() if not j.get("detail") and keep(j, cfg)]
+    todo.sort(key=lambda j: (not {"Seattle", "Chicago"} & set(j["wheres"]), j["rank"]))
+    read = 0
     for i, j in enumerate(todo, 1):
-        print(f"\rReading new postings: {i}/{len(todo)}", end="", flush=True)
+        if minutes() > READ_BUDGET_MIN:
+            print(f"\nOut of time: {len(todo) - read} postings left for the next run")
+            break
+        print(f"Reading new postings: {i}/{len(todo)}")
         d = details(j["id"])
         if d:
             j["detail"] = d
-        if i % 50 == 0:  # save progress so an interrupted run doesn't redo work
+            read += 1
+        if i % 25 == 0:  # save progress so an interrupted run doesn't redo work
             HISTORY.write_text(json.dumps(history, indent=1))
-        time.sleep(0.8)
-    print()
+        time.sleep(2)  # steady pacing trips LinkedIn's rate limit less than bursts + long backoffs
+    print(f"Read {read} postings in {minutes():.0f} min")
     # Tag and score every job from its stored description, so config edits apply on the next run.
     for j in history.values():
         d = j.get("detail")
