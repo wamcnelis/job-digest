@@ -47,7 +47,12 @@ def fetch(url, tries=4):
         try:
             req = urllib.request.Request(url, headers={"User-Agent": UA})
             with urllib.request.urlopen(req, timeout=20) as r:
-                return r.read().decode("utf-8", "replace")
+                body, start = b"", time.monotonic()
+                while chunk := r.read(16384):  # LinkedIn sometimes trickles a response out for minutes
+                    body += chunk
+                    if time.monotonic() - start > 45:
+                        raise TimeoutError("response too slow")
+                return body.decode("utf-8", "replace")
         except Exception as e:  # 429 = LinkedIn rate limit: back off properly before retrying
             if i == tries - 1:
                 print(f"  ! giving up on {url}: {e}", file=sys.stderr)
@@ -83,10 +88,10 @@ def parse(page):
     return jobs
 
 
-def search(s, loc, cfg):
+def search_page(s, loc, cfg, page):
     params = {"keywords": s["keywords"], "location": loc["location"],
-              "f_TPR": POSTED.get(cfg.get("posted_within", "week"), "r604800"),
-              "sortBy": "R"}  # relevance, same default ordering LinkedIn shows
+              "f_TPR": cfg["_window"], "sortBy": "R",  # relevance, same default ordering LinkedIn shows
+              "start": page * 10}
     levels = [LEVELS[l] for l in s.get("experience_levels", cfg.get("experience_levels", [])) if l in LEVELS]
     if levels:
         params["f_E"] = ",".join(levels)
@@ -94,18 +99,11 @@ def search(s, loc, cfg):
         params["f_WT"] = "2"
     elif loc.get("onsite_or_hybrid"):
         params["f_WT"] = "1,3"
-    out = []
-    for page in range(loc.get("max_pages", cfg.get("max_pages_per_search", 4))):
-        params["start"] = page * 10
-        batch = parse(fetch(API + "?" + urllib.parse.urlencode(params)))
-        for rank, j in enumerate(batch):
-            j["rank"] = page * 10 + rank  # LinkedIn's own relevance position
-            j["search"], j["label"], j["where"] = s["keywords"], s.get("label", s["keywords"]), loc["name"]
-        out += batch
-        if len(batch) < 10:
-            break
-        time.sleep(1.5)
-    return out
+    batch = parse(fetch(API + "?" + urllib.parse.urlencode(params)))
+    for rank, j in enumerate(batch):
+        j["rank"] = page * 10 + rank  # LinkedIn's own relevance position
+        j["search"], j["label"], j["where"] = s["keywords"], s.get("label", s["keywords"]), loc["name"]
+    return batch
 
 
 def has(words, txt):
@@ -245,24 +243,42 @@ def main():
     today = dt.datetime.now(TZ).date().isoformat()
     history = json.loads(HISTORY.read_text()) if HISTORY.exists() else {}
 
-    found = {}
-    for loc in cfg["locations"]:
-        for s in cfg["searches"]:
-            if "only_labels" in loc and s.get("label") not in loc["only_labels"]:
+    # Only look back to the last successful run (min 2 days, max a week): re-fetching the whole week
+    # every day mostly re-downloads jobs we already have, and LinkedIn now throttles heavily.
+    last = max((j["first_seen"] for j in history.values()), default=None)
+    days = (dt.date.fromisoformat(today) - dt.date.fromisoformat(last)).days + 1 if last else 7
+    cfg["_window"] = f"r{86400 * min(7, max(2, days))}"
+    print(f"Looking back {min(7, max(2, days))} days")
+
+    # Breadth first: page 1 of every search, then page 2 of those that had more, and so on.
+    # If LinkedIn is slow and time runs out, we lose deep pages rather than whole cities.
+    tasks = [(loc, s) for loc in cfg["locations"] for s in cfg["searches"]
+             if "only_labels" not in loc or s.get("label") in loc["only_labels"]]
+    found, skipped = {}, 0
+    for page in range(cfg.get("max_pages_per_search", 3)):
+        more = []
+        for loc, s in tasks:
+            if page >= loc.get("max_pages", cfg.get("max_pages_per_search", 3)):
                 continue
             if minutes() > SEARCH_BUDGET_MIN:
-                print(f"Out of search time, skipping: {s['keywords']} ({loc['name']})")
+                skipped += 1
                 continue
-            print(f"Searching: {s['keywords']} ({loc['name']})")
-            for j in search(s, loc, cfg):
+            print(f"Searching: {s['keywords']} ({loc['name']}) page {page + 1}")
+            batch = search_page(s, loc, cfg, page)
+            for j in batch:
                 if not keep(j, cfg):
                     continue
-                if loc.get("strong_match_only") and not has(["communication", "brand", "public relations", "pr", "media"], j["title"]):
+                if loc.get("strong_match_only") and not has(["communication*", "brand*", "public relations", "pr", "media"], j["title"]):
                     continue
                 f = found.setdefault(j["id"], {**j, "searches": set(), "labels": set(), "wheres": set()})
                 f["searches"].add(j["search"]); f["labels"].add(j["label"]); f["wheres"].add(j["where"])
                 f["rank"] = min(f["rank"], j["rank"])
+            if len(batch) == 10:
+                more.append((loc, s))
             time.sleep(3)
+        tasks = more
+    if skipped:
+        print(f"Out of search time: skipped {skipped} search pages")
 
     for jid, j in found.items():
         for k in ("searches", "labels", "wheres"):
