@@ -358,5 +358,25 @@
     "social media"
   ],
   "_comment_priority": "Companies where she has contacts. Checked directly on their own job sites every run (not LinkedIn); matching roles are pinned at the top of the page with links to the company's posting. Supported: ashby (board = the name in jobs.ashbyhq.com/<board>) and workday (host/tenant/site from the careers URL).",
-  "_comment_matching": "Words match whole words (plural s/es allowed). End a word with * to match it as a prefix, e.g. brand* also matches branding."
+  "_comment_matching": "Words match whole words (plural s/es allowed). End a word with * to match it as a prefix, e.g. brand* also matches branding.",
+  "adzuna": {
+    "_comment": "Adzuna aggregates many job boards. Uses the same 'searches'. Needs ADZUNA_APP_ID / ADZUNA_APP_KEY (GitHub secrets). ~50 requests per run.",
+    "enabled": true,
+    "locations": [
+      {
+        "name": "Seattle",
+        "where": "Seattle, WA",
+        "distance_km": 40
+      },
+      {
+        "name": "Chicago",
+        "where": "Chicago, IL",
+        "distance_km": 40
+      },
+      {
+        "name": "Remote",
+        "remote": true
+      }
+    ]
+  }
 }

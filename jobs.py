@@ -7,6 +7,7 @@ Usage: python3 jobs.py            # fetch, update history, write report.html
 import datetime as dt
 import html
 import json
+import os
 import re
 import subprocess
 import sys
@@ -212,6 +213,60 @@ def workday(co, wanted):
                    "desc": desc.lower()}
 
 
+def same_job_key(j):
+    """Rough identity across sources: company + title + first word of the city."""
+    norm = lambda t: re.sub(r"[^a-z0-9]+", " ", t.lower()).strip()
+    company = re.sub(r"\b(inc|llc|ltd|corp|co|the)\b", "", norm(j["company"])).strip()
+    city = (norm(j["location"]).split() or [""])[0]
+    return f"{company}|{norm(j['title'])}|{city}"
+
+
+def adzuna_jobs(cfg):
+    """Search Adzuna (an aggregator of many job boards) with the same keywords. Needs ADZUNA_APP_ID/ADZUNA_APP_KEY."""
+    app_id, app_key = os.environ.get("ADZUNA_APP_ID"), os.environ.get("ADZUNA_APP_KEY")
+    az = cfg.get("adzuna", {})
+    if not (app_id and app_key) or not az.get("enabled", True):
+        print("Adzuna: no API keys set, skipping")
+        return []
+    days = int(cfg["_window"][1:]) // 86400
+    out = []
+    for loc in az["locations"]:
+        for s in cfg["searches"]:
+            if "only_labels" in loc and s.get("label") not in loc["only_labels"]:
+                continue
+            params = {"app_id": app_id, "app_key": app_key, "results_per_page": 50, "max_days_old": days,
+                      "sort_by": "relevance", "what": s["keywords"] + (" remote" if loc.get("remote") else "")}
+            if loc.get("where"):
+                params.update(where=loc["where"], distance=loc.get("distance_km", 40))
+            print(f"Adzuna: {s['keywords']} ({loc['name']})")
+            try:
+                results = get_json(f"https://api.adzuna.com/v1/api/jobs/us/search/1?{urllib.parse.urlencode(params)}")["results"]
+            except Exception as e:
+                print(f"  ! Adzuna request failed: {e}", file=sys.stderr)
+                if "401" in str(e) or "403" in str(e) or "429" in str(e):
+                    print("  ! stopping Adzuna for this run (bad keys or daily limit reached)", file=sys.stderr)
+                    return out
+                continue
+            for rank, x in enumerate(results):
+                desc = html.unescape(re.sub(r"<[^>]+>", "", x.get("description", "")))
+                lo, hi = x.get("salary_min"), x.get("salary_max")
+                pay = "" if str(x.get("salary_is_predicted")) == "1" or not lo else (
+                    f"${lo:,.0f}" + (f" – ${hi:,.0f}" if hi and hi != lo else ""))
+                years = [int(y) for y in re.findall(r"(\d{1,2})\+?\s*(?:-|–|to)?\s*(?:\d{1,2}\s*)?\+?\s*years", desc) if 0 < int(y) < 25]
+                out.append({
+                    "id": "adz:" + str(x["id"]), "source": "adzuna", "logo": "",
+                    "title": html.unescape(re.sub(r"<[^>]+>", "", x.get("title", ""))).strip(),
+                    "company": (x.get("company") or {}).get("display_name", ""),
+                    "location": (x.get("location") or {}).get("display_name", ""),
+                    "posted": (x.get("created") or "")[:10], "url": x.get("redirect_url", ""),
+                    "rank": rank, "search": s["keywords"], "label": s.get("label", s["keywords"]), "where": loc["name"],
+                    "detail": {"industry": "", "seniority": "", "applicants": "", "salary": pay,
+                               "years": min(years) if years else None, "desc": desc.lower()},
+                })
+            time.sleep(1)
+    return out
+
+
 def priority_jobs(cfg, today):
     """Brand/comms roles at companies where she has contacts, read from their own job sites."""
     saved = json.loads(PRIORITY_SEEN.read_text()) if PRIORITY_SEEN.exists() else {}
@@ -254,7 +309,23 @@ def main():
     # If LinkedIn is slow and time runs out, we lose deep pages rather than whole cities.
     tasks = [(loc, s) for loc in cfg["locations"] for s in cfg["searches"]
              if "only_labels" not in loc or s.get("label") in loc["only_labels"]]
-    found, skipped = {}, 0
+    found, skipped, by_key = {}, 0, {}
+
+    def add(j, loc):
+        if not keep(j, cfg):
+            return
+        if loc.get("strong_match_only") and not has(["communication*", "brand*", "public relations", "pr", "media"], j["title"]):
+            return
+        jid = by_key.setdefault(same_job_key(j), j["id"])  # same job seen on another source: merge into it
+        f = found.setdefault(jid, {**j, "searches": set(), "labels": set(), "wheres": set()})
+        f["searches"].add(j["search"]); f["labels"].add(j["label"]); f["wheres"].add(j["where"])
+        f["rank"] = min(f["rank"], j["rank"])
+
+    az_locs = {l["name"]: l for l in cfg.get("adzuna", {}).get("locations", [])}
+    for j in adzuna_jobs(cfg):
+        add(j, az_locs[j["where"]])
+    print(f"Adzuna: {len(found)} matching jobs")
+
     for page in range(cfg.get("max_pages_per_search", 3)):
         more = []
         for loc, s in tasks:
@@ -266,13 +337,7 @@ def main():
             print(f"Searching: {s['keywords']} ({loc['name']}) page {page + 1}")
             batch = search_page(s, loc, cfg, page)
             for j in batch:
-                if not keep(j, cfg):
-                    continue
-                if loc.get("strong_match_only") and not has(["communication*", "brand*", "public relations", "pr", "media"], j["title"]):
-                    continue
-                f = found.setdefault(j["id"], {**j, "searches": set(), "labels": set(), "wheres": set()})
-                f["searches"].add(j["search"]); f["labels"].add(j["label"]); f["wheres"].add(j["where"])
-                f["rank"] = min(f["rank"], j["rank"])
+                add(j, loc)
             if len(batch) == 10:
                 more.append((loc, s))
             time.sleep(3)
@@ -280,21 +345,25 @@ def main():
     if skipped:
         print(f"Out of search time: skipped {skipped} search pages")
 
+    known = {same_job_key(j): k for k, j in history.items()}
     for jid, j in found.items():
         for k in ("searches", "labels", "wheres"):
             j[k] = sorted(j[k])
         for k in ("search", "label", "where"):
             j.pop(k, None)
+        if jid not in history and known.get(same_job_key(j), jid) != jid:
+            continue  # already on the page from an earlier run under the other source's id
         old = history.get(jid, {})
         j["first_seen"] = old.get("first_seen", today)
-        j["detail"] = old.get("detail")
+        j["detail"] = old.get("detail") or j.get("detail")
         history[jid] = j
 
     # Unread postings, including any left over from earlier runs; her main cities and LinkedIn's top results first.
     # Newest first, then her main cities, then LinkedIn's ranking. Postings left unread for more than
     # 4 days are skipped: they still show on the page, just without industry/salary details.
     oldest = (dt.date.fromisoformat(today) - dt.timedelta(days=4)).isoformat()
-    todo = [j for j in history.values() if not j.get("detail") and keep(j, cfg) and j["first_seen"] >= oldest]
+    todo = [j for j in history.values() if not j.get("detail") and keep(j, cfg) and j["first_seen"] >= oldest
+            and not j["id"].startswith(("adz:", "ashby:", "wd:"))]
     todo.sort(key=lambda j: (j["first_seen"] != today, not {"Seattle", "Chicago"} & set(j["wheres"]), j["rank"]))
     read = 0
     for i, j in enumerate(todo, 1):

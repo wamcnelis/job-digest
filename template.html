@@ -65,6 +65,8 @@
   .pri-box h2 { margin-top: 8px; color: var(--accent); }
   .job.pri { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
   .tag.site { background: var(--accent); color: var(--card); font-weight: 600; }
+  .tag.adz { display: inline-flex; align-items: center; justify-content: center; min-width: 116px; min-height: 23px;
+             color: var(--muted); text-decoration: none; border: 1px solid var(--line); background: none; }
   .empty { text-align: center; color: var(--muted); padding: 60px 0; }
 </style>
 </head>
@@ -72,7 +74,7 @@
 <main>
   <header>
     <h1>Job Digest</h1>
-    <p>Updated __UPDATED__ · from LinkedIn job listings and company career sites</p>
+    <p>Updated __UPDATED__ · from LinkedIn, Adzuna and company career sites</p>
   </header>
   <div class="controls">
     <button class="tab" data-view="new">New today<span class="n" id="n-new"></span></button>
@@ -120,6 +122,7 @@ function card(j) {
       ${(j.interests || []).map(l => `<span class="tag int">${esc(l)}</span>`).join("")}
       ${(j.roles || []).map(l => `<span class="tag lbl">${esc(l)}</span>`).join("")}
       <span class="tag">${ago(j.posted)}</span>
+      ${j.source === "adzuna" ? '<a class="tag adz" href="https://www.adzuna.com" target="_blank" rel="noopener">Adzuna</a>' : ""}
       ${j.detail?.applicants ? `<span class="tag">${esc(j.detail.applicants)} applicants</span>` : ""}
       ${j.detail?.years ? `<span class="tag">${j.detail.years}+ yrs exp</span>` : ""}</div></div>
     <div class="acts"><button title="Save" data-save="${j.id}" class="${saved[j.id] ? "on" : ""}">${saved[j.id] ? "★" : "☆"}</button>

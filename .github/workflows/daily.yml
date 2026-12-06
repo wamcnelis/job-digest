@@ -23,6 +23,9 @@ jobs:
           python-version: "3.12"
       - name: Fetch jobs and build page
         run: python3 -u jobs.py
+        env:
+          ADZUNA_APP_ID: ${{ secrets.ADZUNA_APP_ID }}
+          ADZUNA_APP_KEY: ${{ secrets.ADZUNA_APP_KEY }}
       - name: Publish
         run: |
           git config user.name "job-digest bot"
