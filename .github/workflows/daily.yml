@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:              # never run two updates at once
+  group: daily-digest
+  cancel-in-progress: false
+
 jobs:
   update:
     runs-on: ubuntu-latest
@@ -25,4 +29,5 @@ jobs:
           git config user.email "actions@users.noreply.github.com"
           git add index.html seen.json priority.json
           git diff --cached --quiet || git commit -m "Daily update $(date -u +%F)"
+          git pull --rebase -X theirs   # code may have been pushed while this ran; keep this run's data files
           git push

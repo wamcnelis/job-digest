@@ -291,8 +291,11 @@ def main():
         history[jid] = j
 
     # Unread postings, including any left over from earlier runs; her main cities and LinkedIn's top results first.
-    todo = [j for j in history.values() if not j.get("detail") and keep(j, cfg)]
-    todo.sort(key=lambda j: (not {"Seattle", "Chicago"} & set(j["wheres"]), j["rank"]))
+    # Newest first, then her main cities, then LinkedIn's ranking. Postings left unread for more than
+    # 4 days are skipped: they still show on the page, just without industry/salary details.
+    oldest = (dt.date.fromisoformat(today) - dt.timedelta(days=4)).isoformat()
+    todo = [j for j in history.values() if not j.get("detail") and keep(j, cfg) and j["first_seen"] >= oldest]
+    todo.sort(key=lambda j: (j["first_seen"] != today, not {"Seattle", "Chicago"} & set(j["wheres"]), j["rank"]))
     read = 0
     for i, j in enumerate(todo, 1):
         if minutes() > READ_BUDGET_MIN:
