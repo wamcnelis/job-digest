@@ -3,7 +3,8 @@
   "ashby:8680ae8f-ef71-46d7-b520-c1bc215cd854": "2026-10-14",
   "ashby:e8b55d55-e131-45b5-af73-59129a28c3dc": "2026-12-04",
   "ashby:89c4c91a-5d53-406f-bdfa-c6d68dca2d79": "2026-10-24",
-  "ashby:947e9d61-f822-4320-9dac-c319102189ed": "2026-10-26"
+  "ashby:947e9d61-f822-4320-9dac-c319102189ed": "2026-10-26",
+  "ashby:92d787ee-a171-47d6-8866-98816c27043a": "2026-12-07"
  },
  "jobs": [
   {
@@ -79,6 +80,26 @@
    ],
    "detail": {
     "salary": "$124K \u2013 $156K"
+   }
+  },
+  {
+   "id": "ashby:92d787ee-a171-47d6-8866-98816c27043a",
+   "title": "Senior Communications Manager",
+   "url": "https://jobs.ashbyhq.com/tin-can/92d787ee-a171-47d6-8866-98816c27043a",
+   "location": "Seattle",
+   "posted": "2026-12-07",
+   "company": "Tin Can",
+   "logo": "",
+   "priority": true,
+   "first_seen": "2026-12-07",
+   "roles": [
+    "Communications"
+   ],
+   "interests": [
+    "Tech & startups"
+   ],
+   "detail": {
+    "salary": "$130K \u2013 $150K"
    }
   }
  ]
