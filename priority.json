@@ -4,7 +4,8 @@
   "ashby:e8b55d55-e131-45b5-af73-59129a28c3dc": "2026-12-04",
   "ashby:89c4c91a-5d53-406f-bdfa-c6d68dca2d79": "2026-10-24",
   "ashby:947e9d61-f822-4320-9dac-c319102189ed": "2026-10-26",
-  "ashby:92d787ee-a171-47d6-8866-98816c27043a": "2026-12-07"
+  "ashby:92d787ee-a171-47d6-8866-98816c27043a": "2026-12-07",
+  "ashby:2d524dc6-077b-4f11-bd3b-748b4a3fc931": "2026-12-15"
  },
  "jobs": [
   {
@@ -100,6 +101,27 @@
    ],
    "detail": {
     "salary": "$130K \u2013 $150K"
+   }
+  },
+  {
+   "id": "ashby:2d524dc6-077b-4f11-bd3b-748b4a3fc931",
+   "title": "Growth Brand Designer",
+   "url": "https://jobs.ashbyhq.com/tin-can/2d524dc6-077b-4f11-bd3b-748b4a3fc931",
+   "location": "Seattle",
+   "posted": "2026-12-15",
+   "company": "Tin Can",
+   "logo": "",
+   "priority": true,
+   "first_seen": "2026-12-15",
+   "roles": [
+    "Brand",
+    "Design"
+   ],
+   "interests": [
+    "Tech & startups"
+   ],
+   "detail": {
+    "salary": "$100K \u2013 $140K"
    }
   }
  ]
